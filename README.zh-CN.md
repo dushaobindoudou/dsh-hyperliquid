@@ -122,7 +122,7 @@ dsh plugin --profile web add dsh-web3
 | `hyper_context` | 一次读取当前会话的币对、盘口、K 线、账户权益、仓位与风险限额 |
 | `hyper_market` | 行情：overview / book / candles / trades / catalog / indicators（SMA、EMA、RSI、MACD、布林带、ATR、Stochastic、ADX/DMI、OBV、支撑阻力，以及图上均线或指定均线的最新值） |
 | `hyper_chart` | 在会话图表上添加、修改（几何 / 颜色 / 线宽 / 线型 / 锁定 / 隐藏）或删除画线（78 种，含固定范围成交量分布、斐波那契、江恩、叉子线、回归、艾略特与谐波形态、标注与多空头寸；可设置价格提醒）和均线（SMA / EMA / SMMA / WMA，可选平滑）；`action=view` 切换图表周期并显示 / 隐藏 RSI、MACD 等副图指标 |
-| `hyper_account` | 账户：state / orders / fills / orderStatus（支持 oid、cloid）/ review（窗口证据、成本及订单核对） |
+| `hyper_account` | 账户：state / orders / fills / orderStatus（支持 oid、cloid）/ reconcile（自动核对超时或未确认的订单，交易所从未收到的标为 expired）/ review（窗口证据、成本及订单核对） |
 | `hyper_decide` | 实盘预检：提交交易意图与依据，返回 30 秒内有效的一次性 `decisionId` |
 | `hyper_order` | place / protect / cancel / leverage；实盘下单必须带匹配的 `decisionId`，测试网和主网均可附带止盈止损；`protect` 给已有仓位挂或移动止损止盈（先挂新再撤旧，归属未确认时可挂紧急止损）；reduceOnly 减仓后自动把本会话剩余保护单调整到剩余仓位 |
 | `hyper_session` | status / bind / watch，同步用户当前查看的币对，开关盯盘并可指定盯盘周期 |

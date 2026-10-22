@@ -36,7 +36,7 @@ description: 在 DSH 交易会话中用 Hyperliquid 实时数据分析、执行�
 - 所有 live 新开仓都必须带有效 `stopLossPx`；主网和测试网均使用分组保护单。提交后查 `hyper_account orderStatus / orders / state`，确认实际仓位及覆盖仓位的止损挂单。没有确认存在的保护单，绝不说“已设止损”。
 - 已有仓位的止损/止盈用 `hyper_order action=protect`：补挂、上移到保本、跟踪止损、分批止盈后重挂都用它。它先挂新单、确认后才撤本会话同类旧单，全程不裸奔。止损只往有利方向移。
 - 减仓或平仓直接用 `reduceOnly`，**不要先撤保护单**：成交后工具会把本会话剩余的止盈止损自动调整到剩余仓位（看返回的 `exits`）。反手 = reduceOnly 平掉自己的份额 → 再按新方向 decide/place。
-- 下单或保护单调用超时、结果未知时，先 `orderStatus` / `orders` 对账，不能直接重下。
+- 下单或保护单调用超时、结果未知时，先 `hyper_account action=reconcile` 自动核对（细节再看 `orderStatus` / `orders`），不能直接重下。
 - 交易结束将计划和实际成交写入 `hyper_journal`，区分“计划、已提交、挂单中、已成交、已撤销、状态未知”。需要具体复盘字段时读 [references/strategy-and-review.md](references/strategy-and-review.md)。
 
 ## 阻断与异常

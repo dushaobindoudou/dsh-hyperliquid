@@ -12,7 +12,7 @@ import { marketBarWakeText } from '../lib/wake.js'
 // ── A fake live exchange: trigger orders rest until cancelled; fills are what the test says ──
 function liveDesk() {
   const live = Object.create(HyperRemote.prototype)
-  live.cfg = { tradingMode: 'live', network: 'testnet', custody: 'managed' }
+  live.cfg = { tradingMode: 'live', network: 'testnet', custody: 'managed', allowedCoins: ['BTC'] }
   live.store = new HyperStore(mkdtempSync(join(tmpdir(), 'dhl-protect-')))
   live.store.registerSession('s', { coin: 'BTC' }); live.store.registerSession('t', { coin: 'BTC' })
   const state = { size: 0.01, fills: [], open: [], actions: [], nextOid: 100 }
@@ -78,7 +78,7 @@ const fill = (oid, side, sz, startPosition, time) => ({ coin: 'BTC', oid, tid: t
   assert.equal(view.ownershipConfirmed, false, 'an unattributed reduction locks the allocation')
   const order = buildToolDefinitions(live).find((tool) => tool.name === 'hyper_order')
   await assert.rejects(order.execute({ action: 'protect', coin: 'BTC', stopLossPx: 80000 }, exec('s')), /必须显式给出 sz/)
-  await assert.rejects(order.execute({ action: 'protect', coin: 'BTC', stopLossPx: 80000, sz: 0.006 }, exec('s')), /必须显式给出 sz|账户净仓/)
+  await assert.rejects(order.execute({ action: 'protect', coin: 'BTC', stopLossPx: 80000, sz: 0.006 }, exec('s')), /必须显式给出 sz|可确认的份额/)
   await assert.rejects(order.execute({ action: 'protect', coin: 'BTC', takeProfitPx: 82000, sz: 0.005 }, exec('s')), /只允许补止损/)
   const result = await order.execute({ action: 'protect', coin: 'BTC', stopLossPx: 80000, sz: 0.005 }, exec('s'))
   assert.equal(result.emergency, true); assert.equal(state.open.length, 1)
@@ -168,6 +168,9 @@ const fill = (oid, side, sz, startPosition, time) => ({ coin: 'BTC', oid, tid: t
   assert.match(protectionLine({ ownershipConfirmed: true, sessionId: 's', sessionSize: 0.004, entryPx: 81851,
     pendingExits: [{ sessionId: 's', isTrigger: true, orderType: 'Stop Market', sz: '0.004', triggerPx: '81560' }] }), /止损 81,560 ✓/)
   assert.match(protectionLine({ ownershipConfirmed: false, accountSize: 0.005 }), /归属未确认/)
+  assert.match(protectionLine({ ownershipConfirmed: true, sessionId: 's', sessionSize: 0.004, entryPx: 81851,
+    pendingExits: [{ sessionId: 's', isTrigger: true, orderType: 'Stop Market', sz: '0.010', triggerPx: '81560' }] }), /超过本会话仓位/,
+    'an oversized stop is flagged: it could close another session\'s share')
   const store = new HyperStore(mkdtempSync(join(tmpdir(), 'dhl-digest-')))
   store.registerSession('s', { coin: 'BTC' })
   store.saveJournal({ profile: {}, strategies: [{ id: 'v8', name: '多周期结构', status: 'testing', version: 8, markets: 'BTC' }],
@@ -197,6 +200,61 @@ const fill = (oid, side, sz, startPosition, time) => ({ coin: 'BTC', oid, tid: t
   await market.execute({ action: 'indicators', coin: 'BTC', interval: '1d', ma: [{ kind: 'sma', period: 200 }] })
   const days = (Date.now() - asked[0].startMs) / 86_400_000
   assert.ok(days >= 450, `MA200 on 1d reads ${Math.round(days)} days of history`)
+}
+
+
+// 9) The emergency stop is capped by this session's own flow, never by the account net.
+{
+  const { live, state } = liveDesk()
+  live.sessionExecution = async () => ({ sessionId: 's', accountSize: 0.01, sessionSize: null, ownershipConfirmed: false,
+    ownFlow: 0.005, pendingExits: [], entryPx: null })
+  const order = buildToolDefinitions(live).find((tool) => tool.name === 'hyper_order')
+  await assert.rejects(order.execute({ action: 'protect', coin: 'BTC', stopLossPx: 80000, sz: 0.006 }, exec('s')), /可确认的份额 0\.005/)
+  const result = await order.execute({ action: 'protect', coin: 'BTC', stopLossPx: 80000, sz: 0.005 }, exec('s'))
+  assert.equal(result.emergency, true)
+  assert.equal(state.open[0].sz, '0.005', 'the emergency stop cannot cover another session\'s share')
+  live.sessionExecution = async () => ({ sessionId: 's', accountSize: 0.01, sessionSize: null, ownershipConfirmed: false,
+    ownFlow: 0, pendingExits: [], entryPx: null })
+  await assert.rejects(order.execute({ action: 'protect', coin: 'BTC', stopLossPx: 80000, sz: 0.005 }, exec('s')), /查不到自己的开仓份额/,
+    'no own flow means no emergency stop at all')
+}
+
+// 10) A coin outside the allow-list is never protected silently.
+{
+  const { live, state } = liveDesk()
+  opened(live)
+  state.fills = [fill(1, 'B', 0.01, 0, 1)]
+  const order = buildToolDefinitions(live).find((tool) => tool.name === 'hyper_order')
+  let asked = 0
+  live.authorizeToolAction = async () => { asked += 1 }
+  await order.execute({ action: 'protect', coin: 'BTC', stopLossPx: 80500 }, exec('s'))
+  assert.equal(asked, 0, 'an allowed coin needs no extra prompt in managed mode')
+  live.cfg.allowedCoins = ['ETH']
+  await order.execute({ action: 'protect', coin: 'BTC', stopLossPx: 80600 }, exec('s'))
+  assert.equal(asked, 1, 'protecting a coin outside the allow-list asks the user')
+}
+
+// 11) reconcile resolves records a timed-out submit left uncertain, so they stop blocking closes.
+{
+  const { live, state } = liveDesk()
+  opened(live)
+  state.fills = [fill(1, 'B', 0.01, 0, 1)]
+  live.store.recordLiveOrder('cunknown', { sessionId: 's', coin: 'BTC', sz: 0.01, isBuy: false, reduceOnly: true, network: 'testnet',
+    address: 'wallet', status: 'unknown', at: Date.now() - 120_000, protection: { stopLossPx: 80000 } })
+  live.store.recordLiveOrder('cfilled', { sessionId: 's', coin: 'BTC', sz: 0.01, isBuy: false, reduceOnly: true, network: 'testnet',
+    address: 'wallet', status: 'unknown', orderIds: [77], at: Date.now() - 120_000, protection: { stopLossPx: 80000 } })
+  live.client.info = async (_type, payload) => payload.oid === 77
+    ? { status: 'ok', order: { status: 'filled', order: { cloid: 'cfilled' } } }
+    : { status: 'unknownOid' }
+  const close = { coin: 'BTC', isBuy: false, sz: 0.005, reduceOnly: true }
+  await assert.rejects(live.checkSessionOrder(close, 's'), /未确认的订单/, 'an uncertain record blocks the close')
+  const result = await live.reconcileOrders({}, 's')
+  assert.equal(result.updates.length, 2)
+  assert.equal(live.store.getLiveOrder('cunknown').status, 'expired', 'the exchange never saw it')
+  assert.equal(live.store.getLiveOrder('cfilled').status, 'filled')
+  assert.match(result.text, /对账完成/)
+  await live.checkSessionOrder(close, 's')  // no longer blocked
+  assert.equal(live.store.getLiveOrder('cfilled').sessionId, 's', 'attribution survives a status change')
 }
 
 console.log('保护单：先挂新再撤旧、归属锁下紧急止损、减仓后修剪剩余保护、paper 替换、重复阻断升级、盯盘周期、唤醒快照与长均线历史通过')
