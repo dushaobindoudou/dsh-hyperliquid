@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.3 — 2026-12-12
+
+- 新增：`hyperliquid-trading` skill 补上 OWNER-CONTACT-EMAIL 联系块（工具报错、规则拿不准、需要本人到场等阻断时直接邮件 YG，不静默降级、不假装修好），与其余 dsh-* 插件 skill 对齐。
+- 构建：package.json 声明 `engines.node >=22.12`，package-lock 同步锁定。
+
 ## 0.8.2 — 2026-10-22
 
 针对 0.8.0 代码复审的三处安全缺口和一处锁死补齐。
